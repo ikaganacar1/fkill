@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+
+usage() {
+  cat <<'EOF'
+Usage: fkill [kill-option...]
+
+Pick one or more of your processes with fzf, then send them a signal.
+
+Examples:
+  fkill       # send SIGTERM
+  fkill -9    # send SIGKILL
+  fkill -HUP  # send SIGHUP
+EOF
+}
+
+case "${1:-}" in
+  -h|--help)
+    usage
+    exit 0
+    ;;
+esac
+
+if ! command -v fzf >/dev/null 2>&1; then
+  printf 'fkill: fzf is required but was not found in PATH\n' >&2
+  exit 127
+fi
+
+owner=${USER:-}
+if [[ -z $owner ]]; then
+  owner=$(id -un)
+fi
+
+selected=$(
+  ps -u "$owner" -o pid=,ppid=,stat=,etime=,comm=,args= |
+    awk -v self="$$" -v parent="$PPID" '$1 != 1 && $1 != self && $1 != parent { print }' |
+    fzf --multi \
+      --height=80% \
+      --layout=reverse \
+      --border \
+      --prompt='kill> ' \
+      --header='TAB selects multiple, ENTER kills, ESC cancels' \
+      --preview='ps -p {1} -o pid,ppid,user,stat,lstart,etime,cmd 2>/dev/null' \
+      --preview-window='down,4,wrap'
+)
+fzf_status=$?
+if ((fzf_status != 0)); then
+  exit "$fzf_status"
+fi
+
+if [[ -z $selected ]]; then
+  exit 0
+fi
+
+mapfile -t pids < <(awk '{ print $1 }' <<<"$selected")
+
+if ((${#pids[@]} == 0)); then
+  exit 0
+fi
+
+printf 'fkill: sending signal to PID(s): %s\n' "${pids[*]}" >&2
+kill "$@" "${pids[@]}"
